@@ -1,0 +1,107 @@
+import axios, {
+  type AxiosInstance,
+  type AxiosRequestConfig,
+  type AxiosRequestHeaders,
+} from "axios";
+import type { IProblemDetails } from "../types";
+import userManager from "../config/oidc.config";
+import { toast } from "sonner";
+
+export class ProblemDetailsError extends Error {
+  public readonly problemDetails: IProblemDetails;
+
+  public constructor(problemDetails: IProblemDetails) {
+    super(problemDetails.detail);
+
+    this.problemDetails = problemDetails;
+  }
+}
+
+export default class ApiWebClient {
+  private readonly axios: AxiosInstance;
+
+  public constructor(baseURL: string) {
+    this.axios = axios.create({
+      baseURL: baseURL,
+      headers: {
+        "Content-Type": "application/json",
+      },
+    });
+
+    this.axios.interceptors.request.use(async (config) => {
+      const user = await userManager.getUser();
+      if (user?.access_token) {
+        config.headers = {
+          ...config.headers,
+          Authorization: `Bearer ${user.access_token}`,
+        } as AxiosRequestHeaders;
+      }
+
+      return config;
+    });
+
+    this.axios.interceptors.response.use(
+      (response: any) => response,
+      async (error) => {
+        if (error.response?.status === 401) {
+            try {
+              await userManager.signinSilent();
+              const user = await userManager.getUser();
+
+              if (user?.access_token) {
+                error.config.headers.Authorization = `Bearer ${user.access_token}`;
+                return this.axios.request(error.config);
+              }
+            } catch {
+              await userManager.signinRedirect();
+            }
+        }
+
+        console.error(error);
+
+        throw new ProblemDetailsError(error.response.data);
+      }
+    );
+  }
+
+  public async get<T>(
+    endpoint: string,
+    config?: AxiosRequestConfig
+  ): Promise<T> {
+    const response = await this.axios.get<T>(endpoint, config);
+    console.log("GET Response:", response);
+
+    return response.data;
+  }
+
+  public async post<T>(
+    endpoint: string,
+    data: unknown,
+    config?: AxiosRequestConfig
+  ): Promise<T> {
+    const response = await this.axios.post<T>(endpoint, data, config);
+    return response.data;
+  }
+
+  public async put<T>(
+    endpoint: string,
+    data: unknown,
+    config?: AxiosRequestConfig
+  ): Promise<T> {
+    const response = await this.axios.put(endpoint, data, config);
+    return response.data;
+  }
+
+  public async delete<T>(
+    endpoint: string,
+    config?: AxiosRequestConfig
+  ): Promise<T> {
+    const response = await this.axios.delete<T>(endpoint, config);
+    return response.data;
+  }
+}
+
+const apiWebClient = new ApiWebClient("https://localhost:7670");
+const idpClient = new ApiWebClient("https://localhost:8080");
+
+export { apiWebClient, idpClient };
